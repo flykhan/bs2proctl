@@ -247,6 +247,9 @@ void DeviceWorker::run()
                         emit infoMessage(QString("自动温控：%1℃ → %2 RPM")
                                              .arg(temp, 0, 'f', 1)
                                              .arg(target));
+                        // 立刻回读一次：界面上"设备目标转速"马上跟着变，
+                        // 不用等下一个 2 秒轮询。
+                        refreshState();
                     }
                     autoLastTarget_ = target;
                     emit autoTick(temp, target, changed);

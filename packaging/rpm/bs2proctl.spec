@@ -62,6 +62,7 @@ DESTDIR=%{buildroot} cmake --install build
 %{udevrulesdir}/90-flydigi-bs2pro.rules
 %{_unitdir}/bs2pro.service
 %{_datadir}/applications/bs2pro-gui.desktop
+%{_datadir}/icons/hicolor/*/apps/bs2pro.png
 
 %changelog
 * Tue Dec 22 2026 flykhan <liubo666666@outlook.com> - 0.3.0-1
