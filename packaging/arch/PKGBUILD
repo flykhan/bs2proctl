@@ -1,33 +1,25 @@
 # Maintainer: flykhan <liubo666666@outlook.com>
 pkgname=bs2proctl
-pkgver=0.2.0
+pkgver=0.3.0
 pkgrel=1
 pkgdesc="飞智 BS2 Pro 笔记本压风散热器的 Linux 控制工具"
 arch=('x86_64')
 url="https://github.com/flykhan/bs2proctl"
 license=('MIT')
-depends=('glibc')
-makedepends=('go')
-options=('!strip')
+depends=('qt6-base' 'glibc')
+makedepends=('cmake' 'qt6-base' 'gcc-libs')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
 
 build() {
   cd "$pkgname-$pkgver"
-  export CGO_ENABLED=0
-  export GOCACHE="${SRCDEST:-$PWD}/.gocache"
-  go build -trimpath \
-    -ldflags "-s -w -X main.version=$pkgver" \
-    -o bs2pro ./cmd/bs2pro
+  cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+  cmake --build build --parallel
 }
 
+# udev 规则、systemd 单元、desktop 文件、README 和 LICENSE 都由 cmake install
+# 一并装到 ${pkgdir}/usr 下对应位置，这里不再重复 install。
 package() {
   cd "$pkgname-$pkgver"
-  install -Dm755 bs2pro "$pkgdir/usr/bin/bs2pro"
-  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
-  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
-  install -Dm644 udev/90-flydigi-bs2pro.rules \
-    "$pkgdir/usr/lib/udev/rules.d/90-flydigi-bs2pro.rules"
-  install -Dm644 systemd/bs2pro.service \
-    "$pkgdir/usr/lib/systemd/system/bs2pro.service"
+  DESTDIR="$pkgdir" cmake --install build
 }

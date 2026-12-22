@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=bs2pro
+Name[zh_CN]=飞智 BS2 Pro 控制台
+Comment=Flydigi BS2 Pro cooling pad controller
+Comment[zh_CN]=飞智 BS2 Pro 散热器控制工具
+Exec=bs2pro-gui
+Icon=bs2pro
+Terminal=false
+Categories=System;Utility;HardwareSettings;
+Keywords=fan;cooling;flydigi;bs2pro;
+StartupNotify=true

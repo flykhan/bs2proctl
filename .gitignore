@@ -1,9 +1,33 @@
-# 编译产物
-/bs2pro
+# ---- CMake 构建产物 ----
+/build/
+/build-*/
+CMakeCache.txt
+CMakeFiles/
+CMakeUserPresets.json
+cmake_install.cmake
+install_manifest.txt
+CTestTestfile.cmake
+_Deps/
+Testing/
+compile_commands.json
+
+# ---- 编译器产物 ----
+*.o
+*.obj
+*.a
+*.so
+*.so.*
+*.gcda
+*.gcno
+
+# ---- 打包产物 ----
 /dist/
 *.pkg.tar.zst
+*.pkg.tar.xz
 *.rpm
 *.src.rpm
 
-# Go 构建缓存（打包时会被指到源码目录里）
-.gocache/
+# ---- 编辑器 / 系统 ----
+*~
+*.swp
+.DS_Store

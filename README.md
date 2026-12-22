@@ -1,9 +1,10 @@
 # bs2proctl
 
-> 在 Linux 上控制飞智 BS2 Pro 笔记本压风散热器：读转速、切档位、任意定速、灯效开关，以及基于 CPU 温度的自动风扇曲线。
+> 在 Linux 上控制飞智 BS2 Pro 笔记本压风散热器：读转速、切档位、任意定速、灯效开关，以及基于 CPU 温度的自动风扇曲线。命令行 + Qt6 图形界面，同一套核心库。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Go](https://img.shields.io/badge/Go-1.24+-00ADD8?logo=go)](https://go.dev/)
+[![C++](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=c%2B%2B)](https://en.cppreference.com/w/cpp/20)
+[![Qt](https://img.shields.io/badge/Qt-6-41CD52?logo=qt)](https://www.qt.io/)
 [![Platform](https://img.shields.io/badge/Linux-x86__64-fcc624?logo=linux)](https://www.linux.org/)
 
 ---
@@ -18,6 +19,16 @@ USB 和蓝牙走的是**同一套帧协议**，但外层报告格式不同（USB
 
 **协议是逆向出来的**，全部命令字、帧格式和校验算法都整理在下面，并且每一条都在真机上验证过（固件 `0.0.3.5`）。
 
+项目分三层，共用一份协议实现：
+
+| 层 | 位置 | 说明 |
+| --- | --- | --- |
+| 核心库 | `src/core/` | 帧编解码、命令、设备、传感器、风扇曲线，不依赖 GUI |
+| 命令行 | `src/cli/` → `bs2pro` | 脚本化控制、`auto` 前台温控守护 |
+| 图形界面 | `src/gui/` → `bs2pro-gui` | Qt6 Widgets，三个标签页 + 托盘图标 |
+
+> 0.1/0.2 版本是 Go 实现（CLI + 内置 Web UI）。0.3.0 起重写为 C++20 / Qt6，Web UI 换成原生 Qt6 界面，构建系统从 `go build` + Makefile 换成 CMake。
+
 ## 功能
 
 | 功能 | 命令 | 说明 |
@@ -31,6 +42,7 @@ USB 和蓝牙走的是**同一套帧协议**，但外层报告格式不同（USB
 | 灯效开关 | `bs2pro rgb on\|off` | BS2 Pro 的 RGB 灯 |
 | 档位灯开关 | `bs2pro light on\|off` | 档位指示灯 |
 | 状态监听 | `bs2pro monitor` | 持续打印设备主动上报的状态 |
+| 图形界面 | `bs2pro-gui` | Qt6 界面，等价于 `bs2pro gui` |
 
 ## 支持设备
 
@@ -46,10 +58,6 @@ USB 和蓝牙走的是**同一套帧协议**，但外层报告格式不同（USB
 ### Arch Linux
 
 ```bash
-# 从 AUR（如果已发布）
-yay -S bs2proctl
-
-# 或者从源码构建
 git clone https://github.com/flykhan/bs2proctl
 cd bs2proctl
 makepkg -si
@@ -58,31 +66,66 @@ makepkg -si
 ### Fedora / RHEL / openSUSE
 
 ```bash
-# 从源码构建 RPM
 git clone https://github.com/flykhan/bs2proctl
 cd bs2proctl
 rpmbuild -bb packaging/rpm/bs2proctl.spec
 sudo dnf install ~/rpmbuild/RPMS/*/bs2proctl-*.rpm
 ```
 
-### 从源码（任意发行版）
+spec 里已经做了非 Fedora 环境的兜底（`_unitdir`、`udevrulesdir`、`debug_package` 等），所以在 Arch 上装个 `rpm` 也能用 `rpmbuild` 打出来。
 
-需要 Go 1.24 或更新版本：
+### 从源码构建（任意发行版）
+
+构建依赖：
+
+| 依赖 | 版本 | 用途 |
+| --- | --- | --- |
+| CMake | ≥ 3.21 | 构建系统 |
+| Qt6 | Core / Gui / Widgets | 核心库与图形界面 |
+| C++20 编译器 | GCC 11+ / Clang 16+ | 语言标准 |
+
+Debian/Ubuntu：
+
+```bash
+sudo apt install build-essential cmake qt6-base-dev
+```
+
+Fedora：
+
+```bash
+sudo dnf install gcc-c++ cmake qt6-qtbase-devel
+```
+
+Arch：
+
+```bash
+sudo pacman -S base-devel cmake qt6-base
+```
+
+构建、跑测试、安装：
 
 ```bash
 git clone https://github.com/flykhan/bs2proctl
 cd bs2proctl
-make          # 产出 ./bs2pro 静态二进制
-sudo make install
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure   # 协议与曲线的单元测试
+sudo cmake --install build                   # 装到 /usr
 ```
 
-`CGO_ENABLED=0`，产物是**完全静态**的单文件二进制，直接拷到目标机器上也能跑。
+`cmake --install` 会一并安装 udev 规则、systemd 单元和 desktop 文件。想装到别处或打包，用 `DESTDIR`：
+
+```bash
+DESTDIR=$PWD/stage cmake --install build
+```
 
 ## 首次配置
 
 ### 1. 安装 udev 规则
 
 没有 udev 规则时，`/dev/hidrawN` 只有 root 可读写。规则会把 `TAG+="uaccess"` 打上，让当前登录会话的用户自动获得读写权限（systemd-logind 会通过 ACL 授权，不需要把用户加进 root 组）。
+
+`cmake --install` 已经装好了，手工安装的话：
 
 ```bash
 sudo install -Dm644 udev/90-flydigi-bs2pro.rules /usr/lib/udev/rules.d/
@@ -155,7 +198,7 @@ crw-rw----+ 1 root root 241, 5 ... /dev/hidraw5   # 蓝牙
 
 ### 使用
 
-工具会自动优先选 USB 节点。想强制走蓝牙：
+工具会自动优先选 USB 节点（图形界面同样如此）。想强制走蓝牙：
 
 ```bash
 bs2pro status --bus bt
@@ -207,6 +250,46 @@ bs2pro rpm-exit
 bs2pro rgb off
 ```
 
+不想敲命令就开图形界面：
+
+```bash
+bs2pro-gui        # 或者 bs2pro gui
+```
+
+## 图形界面（bs2pro-gui）
+
+Qt6 Widgets 写的原生界面，和 CLI 共用 `src/core` 里的同一套协议实现。界面上没有「Web 视图」，也不需要先起一个后台服务：设备访问在一个后台线程里串行完成，界面只收状态。
+
+**界面布局**（三个标签页 + 系统托盘图标）：
+
+```
+┌─ bs2pro · 飞智 BS2 Pro 控制台 ────────────────────────────┐
+│ [风扇] [自动温控] [设备]                                   │
+│                                                           │
+│  风扇页：                                                  │
+│  ┌─ 实时转速 ─────────┐  ┌─ 固定档位 ───────────────────┐  │
+│  │  2400              │  │ [1 档 静音][2 档 标准]      │  │
+│  │  目标 2400 RPM     │  │ [3 档 性能][4 档 极速]      │  │
+│  │  ▓▓▓▓▓▓░░░░░░░░░░  │  └────────────────────────────┘  │
+│  │  固定 3 档（性能）  │  ┌─ 实时定速 ───────────────────┐  │
+│  └────────────────────┘  │ ──────●──────── 2800 RPM    │  │
+│  ┌─ 温度 ─────────────┐  │ [应用转速] [退出实时]        │  │
+│  │  62.0 ℃            │  └────────────────────────────┘  │
+│  └────────────────────┘  ┌─ 灯效 ──────────────────────┐  │
+│                          │ ☑ 灯效   ☑ 档位灯            │  │
+│                          └────────────────────────────┘  │
+└───────────────────────────────────────────────────────────┘
+```
+
+- **风扇页**：左边是实测转速（大字号）、目标转速、转速条、当前工作模式和 CPU 温度；右边是四个档位按钮、实时定速滑块（0..4500 RPM，步进 50）和两个灯效开关。被固件能力等级锁住的档位按钮会自动置灰，鼠标悬停给出原因。
+- **自动温控页**：可拖拽的风扇曲线编辑区（温度 30..100℃、转速 0..4500 RPM），下面有「静音 / 均衡 / 性能」三个预设和「启动自动温控」按钮。启动后按钮变成「停止自动温控」，停止时会自动退出实时转速模式。
+- **设备页**：固件版本、设备标识、能力等级（含固定档位上限）、hidraw 节点、当前使用的温度传感器，以及一个最多保留 300 行的日志框。
+- **托盘**：最小化到托盘，图标 tooltip 显示当前转速和温度；关闭窗口时提示「已最小化到托盘，右键可退出」。设备掉线/重连、命令失败会以托盘气泡报错。
+
+> **截图占位**：`docs/screenshot-gui.png`（待补一张实际运行截图，替换掉上面的文字示意图）。
+
+界面顶部的连接状态条会显示当前走的是 USB 还是蓝牙、节点路径是什么。图形界面每 2 秒刷新一次状态；自动温控的轮询间隔和死区固定为 5s / 100 RPM（要调就 `bs2pro auto --interval ... --hysteresis ...`）。
+
 ## 自动温控
 
 `bs2pro auto` 会读取 CPU 温度，按曲线自动调整转速，并在退出时恢复原来的固定档位。
@@ -218,8 +301,8 @@ bs2pro auto
 # 自定义曲线（温度:转速，逗号分隔）
 bs2pro auto --curve "35:0,45:1700,55:2400,65:3000,75:4000"
 
-# 调整轮询间隔和死区
-bs2pro auto --interval 3s --hysteresis 100
+# 调整轮询间隔（秒）和死区（RPM）
+bs2pro auto --interval 3 --hysteresis 100
 ```
 
 默认曲线对齐 BS2 Pro 的四档转速表：
@@ -267,6 +350,8 @@ bs2pro sensors
 
 ```
 bs2pro <命令> [参数]
+bs2pro gui                     # 转发到 bs2pro-gui
+bs2pro-gui                     # 直接启动图形界面
 
 命令:
   info                读取固件版本 / 设备标识 / 能力等级
@@ -284,7 +369,12 @@ bs2pro <命令> [参数]
   --dev <路径>        指定 hidraw 节点
   --bus <auto|usb|bt> 强制连接方式（默认自动识别）
   --json              以 JSON 输出
-  --timeout <时长>    单次查询超时（默认 1.5s）
+  --timeout <毫秒>    单次查询超时（默认 1500）
+
+auto 专用参数:
+  --curve <曲线>      温度:转速，逗号分隔
+  --interval <秒>     轮询间隔（默认 5）
+  --hysteresis <RPM>  死区（默认 100）
 ```
 
 `info` / `status` / `sensors` 支持 `--json`，方便脚本处理：
@@ -303,6 +393,21 @@ bs2pro status --json
   "rgb": true
 }
 ```
+
+```bash
+bs2pro info --json
+```
+
+```json
+{
+  "firmware": "0.0.3.5",
+  "deviceId": "0F:6C:66:E5:66:E4",
+  "capabilityTier": 1,
+  "maxFixedGear": 3
+}
+```
+
+`sensors --json` 输出数组，每项含 `label`、`path`、`tempC`。
 
 ## 为什么 4 档（极速）设不上去
 
@@ -324,6 +429,8 @@ bs2pro status --json
 $ bs2pro gear 4
 错误: 控制器能力等级 1 最高只支持 3 档，4 档会被固件忽略
 ```
+
+图形界面里对应档位按钮是灰的，悬停能看到同样的原因。
 
 那能力等级又是谁决定的？飞智官方 FAQ 给了提示：
 
@@ -377,22 +484,6 @@ $ bs2pro gear 4
 | hidraw 写入 | `0x00` + 帧 + 补零到 31 | `0x02` + 帧 + 补零到 24 |
 
 工具会读 sysfs 里的 `HID_ID` 自动判断，也可以用 `--bus usb|bt` 强制指定。
-
-### USB 报告描述符原文
-
-```
-06 A0 FF 09 01 A1 01 09 03 15 80 25 7F 35 00 45 FF
-75 08 95 20 81 02 09 05 15 80 25 7F 35 00 45 FF 75
-08 95 1F 91 02 C0
-```
-
-解出来是：
-
-- Usage Page `0xFFA0`（厂商自定义）
-- **输入报告 32 字节**，**输出报告 31 字节**
-- **没有 Report ID 项** —— 这是「无编号报告」
-
-这一点很关键：通过 hidraw 写入时必须在前面补一个 `0x00` 占位报告 ID，内核会在发起 USB 传输前把它剥掉，固件实际看到的是 31 字节的 `5A A5 ...`。补错（比如补成 `0x02`）会导致所有命令超时。
 
 ### 帧格式
 
@@ -449,7 +540,7 @@ $ bs2pro gear 4
 
 **坑一：`0x08` 之后立刻发 `0x25` 会被丢弃。**
 
-实测：发完 `0x08` 马上发 `0x25`，设备完全不响应；间隔 50ms 以上才正常。所以切档后要等一会儿再查询，并且要重试。
+实测：发完 `0x08` 马上发 `0x25`，设备完全不响应；间隔 50ms 以上才正常。所以切档后要等一会儿再查询，并且要重试。`bs2pro gear` 做了 120ms × 4 次的重试，图形界面切档后等 150ms 再刷新状态。
 
 **坑二：档位超范围时固件回成功 ACK。**
 
@@ -483,13 +574,19 @@ sudo bs2pro info
 ### 命令超时
 
 - 确认设备是 USB 连接（蓝牙 HID 的路径不同）
-- 试试 `--timeout 3s`
+- 试试 `--timeout 3000`
 - 如果刚发过 `0x08`，等 200ms 再查询
 
 ### 转速设了但没变
 
 - 风扇有物理惯性，实测转速需要 1~3 秒才能跟上目标值
 - 检查 `bs2pro status` 里的「目标转速」是否真的变了——变了说明命令生效，只是风扇还没转起来
+
+### 图形界面打不开
+
+- 确认装的是带 GUI 的包（`bs2pro-gui` 和 `bs2pro` 一起安装）
+- 远程/无显示环境下 Qt6 起不来是正常的，用 CLI
+- Wayland 下托盘图标依赖桌面环境支持，没有托盘时界面本身照常可用
 
 ## 安全说明
 
@@ -505,7 +602,7 @@ sudo bs2pro info
 
 ## 致谢
 
-- [THRM](https://github.com/TIANLI0/THRM) —— 飞智 BS 系列的开源控制中心。本项目的协议文档大量参考了它的逆向成果（尤其是 `internal/deviceproto` 包），并在此基础上做了真机验证和修正（例如档位字节的编码与能力等级的档位上限逻辑）。
+- [THRM](https://github.com/TIANLI0/THRM) —— 飞智 BS 系列的开源控制中心。本项目的协议文档大量参考了它的逆向成果，并在此基础上做了真机验证和修正（例如档位字节的编码与能力等级的档位上限逻辑）。
 - 飞智官方帮助中心 —— 供电与档位关系的说明。
 
 ## 许可证

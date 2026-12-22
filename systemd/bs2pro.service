@@ -8,7 +8,7 @@ Type=simple
 ExecStart=/usr/bin/bs2pro auto
 Restart=on-failure
 RestartSec=10
-# 设备是 USB HID，掉线后守护进程会自己重连，不需要 systemd 重启整个进程。
+# 设备是 USB HID，掉线后进程会自己重连，不需要 systemd 重启整个进程。
 TimeoutStopSec=10
 
 [Install]
