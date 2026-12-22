@@ -1,5 +1,5 @@
 Name:           bs2proctl
-Version:        0.1.0
+Version:        0.2.0
 Release:        1%{?dist}
 Summary:        飞智 BS2 Pro 笔记本压风散热器的 Linux 控制工具
 License:        MIT
@@ -54,5 +54,8 @@ install -Dm644 systemd/bs2pro.service \
 %{_unitdir}/bs2pro.service
 
 %changelog
-* Tue Dec 22 2026 flykhan <liubo666666@outlook.com> - 0.1.0-1
+* Tue Dec 22 2026 flykhan <liubo666666@outlook.com> - 0.2.0-1
+- 支持蓝牙 HID 连接
+
+* Sat Dec 20 2026 flykhan <liubo666666@outlook.com> - 0.1.0-1
 - 首个公开版本
