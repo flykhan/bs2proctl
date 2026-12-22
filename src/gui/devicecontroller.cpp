@@ -49,6 +49,11 @@ void DeviceWorker::refreshState()
 {
     DeviceState state;
     state.autoRunning = autoRunning_;
+    state.autoIntervalMs = autoIntervalMs_;
+    if (autoRunning_) {
+        state.autoTargetRpm = autoLastTarget_;
+        state.autoCurve = QString::fromStdString(bs2pro::formatCurve(autoCurve_));
+    }
 
     try {
         ensureDevice();
@@ -56,39 +61,54 @@ void DeviceWorker::refreshState()
         state.bus = QString::fromUtf8(bs2pro::busName(device_->bus()));
         state.path = QString::fromStdString(device_->path());
 
+        // 蓝牙断开后 hidraw 节点可能还在，但所有查询都会失败。
+        // 用一个“至少有一条查询成功”的计数来判断设备是不是真的还在。
+        int answered = 0;
+
         try {
             state.firmware = QString::fromStdString(device_->firmwareVersion());
+            ++answered;
         } catch (const std::exception &e) {
             state.error = QString::fromUtf8(e.what());
         }
         try {
             state.deviceId = QString::fromStdString(device_->deviceId());
+            ++answered;
         } catch (...) {
         }
         try {
             state.tier = device_->capability();
             state.maxGear = bs2pro::maxGearForFixedGear(state.tier);
+            ++answered;
         } catch (...) {
         }
         try {
             state.workMode = device_->workMode();
             state.modeName = QString::fromStdString(bs2pro::workStateName(state.workMode));
+            ++answered;
         } catch (...) {
         }
         try {
             const auto [current, target] = device_->rpmState();
             state.currentRpm = current;
             state.targetRpm = target;
+            ++answered;
         } catch (...) {
         }
         try {
             const auto table = device_->gearTable();
             state.gearTable = {table[0], table[1], table[2], table[3]};
+            ++answered;
         } catch (...) {
         }
         try {
             state.rgb = device_->rgbStatus();
+            ++answered;
         } catch (...) {
+        }
+
+        if (answered == 0) {
+            throw std::runtime_error("设备没有响应，可能已断开连接");
         }
     } catch (const std::exception &e) {
         state.connected = false;
@@ -154,6 +174,8 @@ void DeviceWorker::process(const DeviceCommand &command)
         autoCurve_ = bs2pro::parseCurve(command.text.toStdString());
         autoRunning_ = true;
         autoCurrentRpm_ = -1;
+        autoLastTarget_ = -1;
+        autoNextTick_ = std::chrono::steady_clock::time_point{};
         device_->enterRealtime();
         emit infoMessage(QString("自动温控已启动：%1").arg(QString::fromStdString(bs2pro::formatCurve(autoCurve_))));
         break;
@@ -167,7 +189,14 @@ void DeviceWorker::process(const DeviceCommand &command)
         }
         autoRunning_ = false;
         autoCurrentRpm_ = -1;
+        autoLastTarget_ = -1;
         emit infoMessage("自动温控已停止");
+        break;
+    }
+    case DeviceCommand::Reconnect: {
+        closeDevice();
+        ensureDevice();
+        emit infoMessage("已重新连接设备");
         break;
     }
     }
@@ -210,13 +239,17 @@ void DeviceWorker::run()
                 try {
                     const double temp = bs2pro::cpuTemperature();
                     const int target = bs2pro::rpmForTemp(autoCurve_, temp);
-                    if (autoCurrentRpm_ < 0 || std::abs(target - autoCurrentRpm_) >= autoHysteresis_) {
+                    const bool changed =
+                        autoCurrentRpm_ < 0 || std::abs(target - autoCurrentRpm_) >= autoHysteresis_;
+                    if (changed) {
                         device_->setRealtimeRpm(target);
                         autoCurrentRpm_ = target;
                         emit infoMessage(QString("自动温控：%1℃ → %2 RPM")
                                              .arg(temp, 0, 'f', 1)
                                              .arg(target));
                     }
+                    autoLastTarget_ = target;
+                    emit autoTick(temp, target, changed);
                 } catch (const std::exception &e) {
                     emit errorOccurred(QString::fromUtf8(e.what()));
                 }
@@ -246,6 +279,7 @@ DeviceController::DeviceController(QObject *parent)
     connect(worker_, &DeviceWorker::stateChanged, this, &DeviceController::stateChanged);
     connect(worker_, &DeviceWorker::errorOccurred, this, &DeviceController::errorOccurred);
     connect(worker_, &DeviceWorker::infoMessage, this, &DeviceController::infoMessage);
+    connect(worker_, &DeviceWorker::autoTick, this, &DeviceController::autoTick);
 
     thread_.start();
 }
@@ -256,11 +290,23 @@ DeviceController::~DeviceController()
         worker_->stop();
     }
     thread_.quit();
-    thread_.wait(3000);
+    // run() 可能正卡在设备查询里（单次查询超时 1.5s），给足时间。
+    if (!thread_.wait(5000)) {
+        qWarning("DeviceWorker 线程没在 5 秒内退出");
+    }
     delete worker_;
+    worker_ = nullptr;
 }
 
 void DeviceController::post(const DeviceCommand &command)
 {
-    QMetaObject::invokeMethod(worker_, [this, command] { worker_->post(command); }, Qt::QueuedConnection);
+    // 直接调用：DeviceWorker::post() 内部有 std::mutex，跨线程调用是安全的。
+    //
+    // 这里曾经用 QMetaObject::invokeMethod(..., Qt::QueuedConnection) 把 functor
+    // 投到 worker 线程的事件循环——那是错的：DeviceWorker::run() 是个永不返回的
+    // while 循环，从不回到事件循环，所有命令都被静默丢弃（读状态正常是因为
+    // run() 自己会调 refreshState()，跟命令队列无关）。
+    if (worker_) {
+        worker_->post(command);
+    }
 }

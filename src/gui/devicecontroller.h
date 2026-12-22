@@ -34,6 +34,10 @@ struct DeviceState {
     bool autoRunning = false;
     double tempC = 0.0;
     QString tempLabel;
+    // 自动温控的实时反馈。autoTargetRpm < 0 表示还没算过。
+    double autoTargetRpm = -1.0;
+    int autoIntervalMs = 5000;
+    QString autoCurve;
 };
 
 Q_DECLARE_METATYPE(DeviceState)
@@ -49,6 +53,7 @@ struct DeviceCommand {
         SetLight,
         StartAuto,
         StopAuto,
+        Reconnect,
     };
 
     Kind kind = Refresh;
@@ -78,6 +83,8 @@ signals:
     void stateChanged(const DeviceState &state);
     void errorOccurred(const QString &message);
     void infoMessage(const QString &message);
+    // 自动温控每轮评估都会发一次，applied 表示这一轮是否真的下发了新转速。
+    void autoTick(double tempC, int targetRpm, bool applied);
 
 private:
     void process(const DeviceCommand &command);
@@ -98,6 +105,7 @@ private:
     int autoIntervalMs_ = 5000;
     int autoHysteresis_ = 100;
     int autoCurrentRpm_ = -1;
+    int autoLastTarget_ = -1;
     std::chrono::steady_clock::time_point autoNextTick_{};
 };
 
@@ -115,6 +123,7 @@ signals:
     void stateChanged(const DeviceState &state);
     void errorOccurred(const QString &message);
     void infoMessage(const QString &message);
+    void autoTick(double tempC, int targetRpm, bool applied);
 
 private:
     QThread thread_;
