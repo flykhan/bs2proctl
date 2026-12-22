@@ -15,9 +15,10 @@ bs2proctl 通过 USB HID 直接控制飞智 BS2 Pro 笔记本压风散热器：
 # 用 rpmbuild 构建时不存在，这里补上兜底定义，保证 spec 两边都能用。
 %{!?udevrulesdir:%define udevrulesdir /usr/lib/udev/rules.d}
 %{!?_unitdir:%define _unitdir /usr/lib/systemd/system}
-%{!?systemd_post:%global systemd_post}
-%{!?systemd_preun:%global systemd_preun}
-%{!?systemd_postun_with_restart:%global systemd_postun_with_restart}
+
+# 在 Arch 上用 rpmbuild 构建时，debuginfo 插件会生成空的 debugfiles.list 导致
+# 构建失败。这个包是剥离过的静态二进制，本来也不需要 debuginfo。
+%global debug_package %{nil}
 
 %prep
 %setup -q
@@ -37,13 +38,13 @@ install -Dm644 systemd/bs2pro.service \
   %{buildroot}%{_unitdir}/bs2pro.service
 
 %post
-%systemd_post bs2pro.service
+%{?systemd_post:%systemd_post bs2pro.service}
 
 %preun
-%systemd_preun bs2pro.service
+%{?systemd_preun:%systemd_preun bs2pro.service}
 
 %postun
-%systemd_postun_with_restart bs2pro.service
+%{?systemd_postun_with_restart:%systemd_postun_with_restart bs2pro.service}
 
 %files
 %license LICENSE
@@ -53,5 +54,5 @@ install -Dm644 systemd/bs2pro.service \
 %{_unitdir}/bs2pro.service
 
 %changelog
-* Sat Dec 22 2026 flykhan <liubo666666@outlook.com> - 0.1.0-1
+* Tue Dec 22 2026 flykhan <liubo666666@outlook.com> - 0.1.0-1
 - 首个公开版本
