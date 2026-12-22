@@ -1,20 +1,26 @@
 # 飞智 BS2 Pro 笔记本压风散热器
 #
 # 安装到 /usr/lib/udev/rules.d/90-flydigi-bs2pro.rules 后执行：
-#   sudo udevadm control --reload-rules && sudo udevadm trigger
+#   sudo udevadm control --reload-rules
+#   sudo udevadm trigger --action=add
 #
-# TAG+="uaccess" 会让 systemd-logind 给当前登录会话的用户授予 rw 权限，
-# 效果等同于 /dev/hidrawN 上的一条 ACL，不需要把用户加进 root 组。
+# 注意用 --action=add。如果规则是在设备已连接之后才安装的，普通
+# udevadm trigger 只发 change 事件，systemd-logind 不会补 ACL。
 
 # --- USB 连接 ---
 # 精确匹配 VID:PID，只影响 BS2 Pro 本身。
 SUBSYSTEM=="hidraw", SUBSYSTEMS=="usb", ATTRS{idVendor}=="37d7", ATTRS{idProduct}=="1002", TAG+="uaccess"
 
 # --- 蓝牙连接 ---
-# 蓝牙 HID 走 uhid，HID_ID 是 0005:00000000:00000000，不报 VID/PID，
-# 也没有可匹配的设备名属性（udev 不会把 uevent 里的 HID_NAME/HID_UNIQ
-# 导入成环境变量）。所以这里只能按总线类型匹配，影响范围是本机所有
-# 蓝牙 HID 设备。
+# 蓝牙 HID 走 uhid，HID_ID 是 0005:000037D7:00001002（连上后 VID/PID 才有值），
+# 不报可匹配的名字属性（udev 不会把 uevent 里的 HID_NAME/HID_UNIQ 导入成
+# 环境变量）。所以这里只能按总线类型匹配，影响范围是本机所有蓝牙 HID 设备。
 #
-# 如果你介意这个范围，可以删掉下面这行，改用 sudo 运行。
+# 如果你介意这个范围，可以删掉下面两行，改用 sudo 运行。
 SUBSYSTEM=="hidraw", SUBSYSTEMS=="hid", ATTRS{id/bustype}=="0005", TAG+="uaccess"
+
+# 兜底：部分发行版的 systemd-logind 没有正确处理 uaccess 标签（实测 Arch 上
+# 所有 hidraw 节点都拿不到 ACL）。这条直接给蓝牙 HID 节点设组和权限，
+# 不依赖 logind。把用户加进 input 组即可：
+#   sudo usermod -aG input $USER
+SUBSYSTEM=="hidraw", SUBSYSTEMS=="hid", ATTRS{id/bustype}=="0005", MODE="0660", GROUP="input"

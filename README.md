@@ -176,18 +176,19 @@ USB 口就被充电器占了，这时就得用蓝牙控制。
 bluetoothctl
 # 在提示符下依次执行
 scan on
-# 看到 [NEW] Device E4:66:E5:66:6C:0F FlyDigi BS2PRO 后
-pair E4:66:E5:66:6C:0F
-trust E4:66:E5:66:6C:0F
-connect E4:66:E5:66:6C:0F
+# 看到 [NEW] Device XX:66:E5:66:6C:0F FlyDigi BS2PRO 后
+# （MAC 首字节可能是 E4/E5/…，以实际扫描结果为准）
+pair XX:66:E5:66:6C:0F
+trust XX:66:E5:66:6C:0F
+connect XX:66:E5:66:6C:0F
 scan off
 quit
 ```
 
-配对成功后，BlueZ 会创建一个蓝牙 HID 节点（`HID_ID` 是 `0005:00000000:00000000`）：
+配对成功后，BlueZ 会创建一个蓝牙 HID 节点：
 
 ```bash
-$ bluetoothctl info E4:66:E5:66:6C:0F | grep -E "Paired|Connected"
+$ bluetoothctl info XX:66:E5:66:6C:0F | grep -E "Paired|Connected"
 	Paired: yes
 	Connected: yes
 
@@ -195,6 +196,43 @@ $ ls -l /dev/hidraw*
 crw-rw----+ 1 root root 241, 4 ... /dev/hidraw4   # USB
 crw-rw----+ 1 root root 241, 5 ... /dev/hidraw5   # 蓝牙
 ```
+
+### 配对失败：设备卡在白名单广播状态
+
+如果扫描能看到设备、信号也正常，但 `pair` 一直报：
+
+```
+Failed to pair: org.bluez.Error.ConnectionAttemptFailed
+```
+
+用 `btmon` 抓包会看到：
+
+```
+> HCI Event: LE Enhanced Connection Complete   Status: Success
+> HCI Event: LE Read Remote Used Features      Status: Connection Failed to be Established (0x3e)
+```
+
+**"正好 6 个连接间隔后 0x3E" 是蓝牙规范里"从机从未同步上连接"的定义**——设备在发广播，但根本不处理收到的 CONNECT_IND。
+
+典型特征（对照正常设备）：
+
+| | 异常（白名单态） | 正常 |
+| --- | --- | --- |
+| 广播名 | 无 | `FlyDigi BS2PRO` |
+| HID UUID `0x1812` | ❌ 无 | ✅ 有 |
+| Battery Service `0x180F` | ❌ 无 | ✅ 有 |
+| Connectable | ❌ | ✅ yes |
+| SCAN_RSP | 从不回 | 正常回 |
+
+**原因**：设备侧还留着旧主机的绑定，处于"只接受已绑定主机连接"的状态。主机侧 `bluetoothctl remove` 只删了主机侧密钥，**设备本体的配对列表还在**。
+
+**解决**：给设备做本体复位。
+
+1. **断电复位**：拔掉充电器/USB 再插上
+2. **长按电源键约 10 秒**，清掉设备本体的配对列表（档位灯会闪烁）
+3. 重新扫描，确认广播名是 `FlyDigi BS2PRO` 且带 HID UUID
+
+复位后 MAC 可能会变（实测 `E4:66:E5:66:6C:0F` → `E5:66:E5:66:6C:0F`），以实际扫描结果为准。
 
 ### 使用
 
@@ -210,6 +248,15 @@ bs2pro gear 3 --bus bt
 ```bash
 bs2pro status --dev /dev/hidraw5
 ```
+
+> **权限**：如果 `bs2pro` 报 `Permission denied`，说明 udev 的 `uaccess` 没生效
+> （部分发行版的 systemd-logind 不处理这个标签）。把用户加进 `input` 组：
+>
+> ```bash
+> sudo usermod -aG input $USER
+> ```
+>
+> 规则里已经有一条 `MODE="0660", GROUP="input"` 的兜底规则。
 
 ### 蓝牙 MAC 与设备标识
 
@@ -432,13 +479,41 @@ $ bs2pro gear 4
 
 图形界面里对应档位按钮是灰的，悬停能看到同样的原因。
 
-那能力等级又是谁决定的？飞智官方 FAQ 给了提示：
+### 能力等级由 PD 供电决定（已实测确认）
+
+飞智官方 FAQ 给了提示：
 
 > 当电脑供电或者部分 A-C 头供电时，由于输出协议限制，无法去开启最大档位，BS2 Pro 版需使用 ≥27W 的 PD 充电头。
 
-也就是说，能力等级很可能是固件根据 **PD 供电合约** negotiated 出来的。用笔记本 USB 口或普通扩展坞供电时拿不到 27W，等级就停在 1，4 档自然被锁。
+**这一点已经用同一台设备实测验证过了。** 同一台 BS2 Pro，只改供电方式：
 
-**想开 4 档，换个 ≥27W 的 PD 充电器直连。**
+| 供电方式 | `0x07` 能力等级 | 4 档 |
+| --- | --- | --- |
+| 笔记本 USB 口 / 扩展坞（< 27W） | **1** | ❌ 被固件忽略 |
+| 27W PD 充电器直连 | **3** | ✅ 4000 RPM |
+
+实测输出：
+
+```bash
+# 扩展坞供电时
+$ bs2pro info
+能力等级     1
+固定档位上限 3 档
+
+# 换 27W PD 充电器后
+$ bs2pro info
+能力等级     3
+固定档位上限 4 档
+
+$ bs2pro gear 4
+已切到 极速（4 档）
+工作状态     固定 4 档（极速）
+目标转速     4000 RPM
+```
+
+所以**能力等级确实是固件根据 PD 供电合约协商出来的**。想开 4 档，换个 ≥27W 的 PD 充电器直连即可。
+
+注意：用 27W 充电器供电时 USB 口被占用，控制要走蓝牙（见上一节）。
 
 ## 协议文档
 
