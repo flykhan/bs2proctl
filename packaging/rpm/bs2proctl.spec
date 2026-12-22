@@ -1,5 +1,5 @@
 Name:           bs2proctl
-Version:        0.3.0
+Version:        0.3.1
 Release:        1%{?dist}
 Summary:        飞智 BS2 Pro 笔记本压风散热器的 Linux 控制工具
 License:        MIT
