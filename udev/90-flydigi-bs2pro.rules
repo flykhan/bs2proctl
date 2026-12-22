@@ -1,14 +1,20 @@
-# 飞智 BS2 Pro 笔记本压风散热器（USB HID）
+# 飞智 BS2 Pro 笔记本压风散热器
 #
 # 安装到 /usr/lib/udev/rules.d/90-flydigi-bs2pro.rules 后执行：
 #   sudo udevadm control --reload-rules && sudo udevadm trigger
 #
 # TAG+="uaccess" 会让 systemd-logind 给当前登录会话的用户授予 rw 权限，
 # 效果等同于 /dev/hidrawN 上的一条 ACL，不需要把用户加进 root 组。
-SUBSYSTEM!="hidraw", GOTO="flydigi_bs2pro_end"
-ATTRS{idVendor}!="37d7", GOTO="flydigi_bs2pro_end"
-ATTRS{idProduct}!="1002", GOTO="flydigi_bs2pro_end"
 
-TAG+="uaccess"
+# --- USB 连接 ---
+# 精确匹配 VID:PID，只影响 BS2 Pro 本身。
+SUBSYSTEM=="hidraw", SUBSYSTEMS=="usb", ATTRS{idVendor}=="37d7", ATTRS{idProduct}=="1002", TAG+="uaccess"
 
-LABEL="flydigi_bs2pro_end"
+# --- 蓝牙连接 ---
+# 蓝牙 HID 走 uhid，HID_ID 是 0005:00000000:00000000，不报 VID/PID，
+# 也没有可匹配的设备名属性（udev 不会把 uevent 里的 HID_NAME/HID_UNIQ
+# 导入成环境变量）。所以这里只能按总线类型匹配，影响范围是本机所有
+# 蓝牙 HID 设备。
+#
+# 如果你介意这个范围，可以删掉下面这行，改用 sudo 运行。
+SUBSYSTEM=="hidraw", SUBSYSTEMS=="hid", ATTRS{id/bustype}=="0005", TAG+="uaccess"

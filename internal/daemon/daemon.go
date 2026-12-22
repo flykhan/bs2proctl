@@ -130,9 +130,9 @@ func openFirst() (*bs2pro.Device, error) {
 		return nil, err
 	}
 	if len(nodes) == 0 {
-		return nil, errors.New("没有找到飞智 BS2 Pro（VID:PID = 37d7:1002）")
+		return nil, errors.New("没有找到飞智 BS2 Pro（USB 或蓝牙）")
 	}
-	return bs2pro.Open(nodes[0])
+	return bs2pro.Open(nodes[0].Path, nodes[0].Bus)
 }
 
 // Run 持续运行，直到 ctx 被取消。

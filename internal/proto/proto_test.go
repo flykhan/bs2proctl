@@ -47,6 +47,50 @@ func TestReportRejectsOversizeFrame(t *testing.T) {
 	}
 }
 
+func TestReportBTUsesReportID2And24Bytes(t *testing.T) {
+	report, err := ReportBT(Build(CmdQueryFirmwareVersion))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report) != 1+BluetoothOutputDataLen {
+		t.Fatalf("蓝牙报告长度 = %d，期望 %d", len(report), 1+BluetoothOutputDataLen)
+	}
+	if report[0] != BluetoothReportID {
+		t.Fatalf("蓝牙报告 ID = 0x%02X，期望 0x%02X", report[0], BluetoothReportID)
+	}
+	if !bytes.Equal(report[1:6], []byte{0x5A, 0xA5, 0x01, 0x02, 0x03}) {
+		t.Fatalf("帧内容错误: % X", report[1:6])
+	}
+}
+
+// 蓝牙报告只有 24 字节数据区，比 USB 的 31 字节短。
+func TestReportBTRejectsFrameTooLongForBluetooth(t *testing.T) {
+	payload := make([]byte, BluetoothOutputDataLen-4)
+	frame := Build(0x01, payload...)
+	if len(frame) <= BluetoothOutputDataLen {
+		t.Fatalf("测试构造有误：帧长 %d 应该超过 %d", len(frame), BluetoothOutputDataLen)
+	}
+	if _, err := ReportBT(frame); err == nil {
+		t.Fatal("超过蓝牙容量的帧应该被拒绝")
+	}
+}
+
+// 真机抓包：蓝牙侧固件版本应答 5A A5 01 06 00 00 03 05 0F
+func TestParseBluetoothFirmwareReply(t *testing.T) {
+	raw := []byte{0x5A, 0xA5, 0x01, 0x06, 0x00, 0x00, 0x03, 0x05, 0x0F}
+	frames := Parse(raw)
+	if len(frames) != 1 || frames[0].Command != CmdQueryFirmwareVersion {
+		t.Fatalf("解析失败: %+v", frames)
+	}
+	if !frames[0].ChecksumOK {
+		t.Fatal("校验和错误")
+	}
+	p := frames[0].Payload
+	if len(p) != 4 || p[0] != 0 || p[1] != 0 || p[2] != 3 || p[3] != 5 {
+		t.Fatalf("固件版本解析错误: % X", p)
+	}
+}
+
 func TestParseRealStatusFrame(t *testing.T) {
 	// 真机抓包：5A A5 EF 0B 32 02 05 60 09 60 09 97 02 9E
 	raw := []byte{0x5A, 0xA5, 0xEF, 0x0B, 0x32, 0x02, 0x05, 0x60, 0x09, 0x60, 0x09, 0x97, 0x02, 0x9E}

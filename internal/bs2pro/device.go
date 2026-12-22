@@ -29,12 +29,14 @@ type Device struct {
 	HasTier bool
 }
 
-// Find 返回系统里所有 BS2 Pro 的 hidraw 节点。
-func Find() ([]string, error) { return hid.Find(VendorID, ProductID) }
+// Find 返回系统里所有可用的 BS2 Pro 节点，USB 排在蓝牙前面。
+func Find() ([]hid.Node, error) { return hid.Find(VendorID, ProductID) }
 
 // Open 打开设备并顺带读取能力等级。
-func Open(path string) (*Device, error) {
-	h, err := hid.Open(path)
+//
+// bus 决定用哪种报告格式：USB 是无编号 31 字节，蓝牙是 Report ID 0x02 + 24 字节。
+func Open(path string, bus hid.BusType) (*Device, error) {
+	h, err := hid.Open(path, bus)
 	if err != nil {
 		return nil, err
 	}
@@ -51,9 +53,21 @@ func (d *Device) Close() error { return d.hid.Close() }
 // Path 返回设备节点路径。
 func (d *Device) Path() string { return d.hid.Path }
 
+// Bus 返回设备所在的总线（USB 或蓝牙）。
+func (d *Device) Bus() hid.BusType { return d.hid.Bus }
+
 // Send 发送一条命令。
 func (d *Device) Send(cmd byte, payload ...byte) error {
-	report, err := proto.Report(proto.Build(cmd, payload...))
+	frame := proto.Build(cmd, payload...)
+	var (
+		report []byte
+		err    error
+	)
+	if d.hid.Bus == hid.BusBluetooth {
+		report, err = proto.ReportBT(frame)
+	} else {
+		report, err = proto.Report(frame)
+	}
 	if err != nil {
 		return err
 	}

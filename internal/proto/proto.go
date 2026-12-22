@@ -6,9 +6,14 @@
 //
 // len = 2 + len(payload)，checksum = (cmd + len + sum(payload)) & 0xFF。
 //
-// USB 侧的输出报告是「无编号报告」（描述符里没有 Report ID 项），数据区
-// 31 字节；通过 hidraw 写入时前面要补一个 0x00 占位报告 ID，内核在发起
-// USB 传输前会把它剥掉，固件实际看到的是 31 字节的 5A A5 ...。
+// 帧本身在 USB 和蓝牙上是完全一样的，区别只在外面包的报告：
+//
+//   - USB：描述符没有 Report ID 项，是「无编号报告」，输出 31 字节、输入 32 字节。
+//     通过 hidraw 写入时前面补一个 0x00 占位报告 ID，内核在发起 USB 传输前会剥掉。
+//   - 蓝牙：描述符带 Report ID，输入 0x01、输出 0x02，各 24 字节。
+//     写入时第一个字节就是 0x02。
+//
+// 两种报告格式用错会导致命令全部超时，所以发送方必须知道当前走的是哪条链路。
 package proto
 
 import (
@@ -25,6 +30,12 @@ const (
 	OutputDataLen = 31
 	// InputReportLen 是 USB 输入报告长度（描述符 Report Count = 32）。
 	InputReportLen = 32
+
+	// BluetoothOutputDataLen 是蓝牙输出报告的数据长度
+	// （蓝牙描述符 Report Count = 24）。
+	BluetoothOutputDataLen = 24
+	// BluetoothReportID 是蓝牙输出报告使用的报告 ID。
+	BluetoothReportID = 0x02
 )
 
 // ErrShortFrame 表示字节流里没有完整的帧。
@@ -57,12 +68,23 @@ func Build(cmd byte, payload ...byte) []byte {
 	return frame
 }
 
-// Report 把协议帧包装成 hidraw 可写的输出报告（0x00 报告 ID + 31 字节数据）。
+// Report 把协议帧包装成 USB hidraw 可写的输出报告（0x00 报告 ID + 31 字节数据）。
 func Report(frame []byte) ([]byte, error) {
 	if len(frame) > OutputDataLen {
 		return nil, fmt.Errorf("proto: 帧长 %d 超过输出报告容量 %d", len(frame), OutputDataLen)
 	}
 	report := make([]byte, 1+OutputDataLen)
+	copy(report[1:], frame)
+	return report, nil
+}
+
+// ReportBT 把协议帧包装成蓝牙 hidraw 可写的输出报告（0x02 报告 ID + 24 字节数据）。
+func ReportBT(frame []byte) ([]byte, error) {
+	if len(frame) > BluetoothOutputDataLen {
+		return nil, fmt.Errorf("proto: 帧长 %d 超过蓝牙输出报告容量 %d", len(frame), BluetoothOutputDataLen)
+	}
+	report := make([]byte, 1+BluetoothOutputDataLen)
+	report[0] = BluetoothReportID
 	copy(report[1:], frame)
 	return report, nil
 }

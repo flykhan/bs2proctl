@@ -16,6 +16,7 @@ import (
 
 	"github.com/flykhan/bs2proctl/internal/bs2pro"
 	"github.com/flykhan/bs2proctl/internal/daemon"
+	"github.com/flykhan/bs2proctl/internal/hid"
 	"github.com/flykhan/bs2proctl/internal/proto"
 	"github.com/flykhan/bs2proctl/internal/sensor"
 )
@@ -50,13 +51,14 @@ func run(args []string) error {
 
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	devPath := fs.String("dev", "", "hidraw 节点，默认自动探测")
+	busFlag := fs.String("bus", "auto", "连接方式：auto / usb / bt")
 	jsonOut := fs.Bool("json", false, "以 JSON 输出")
 	timeout := fs.Duration("timeout", bs2pro.DefaultTimeout, "单次查询超时")
-	if err := fs.Parse(rest); err != nil {
+	if err := fs.Parse(reorderArgs(rest)); err != nil {
 		return err
 	}
 
-	dev, err := openDevice(*devPath)
+	dev, err := openDevice(*devPath, *busFlag)
 	if err != nil {
 		return err
 	}
@@ -109,6 +111,7 @@ func usage() {
 
 选项:
   --dev <路径>        指定 hidraw 节点
+  --bus <auto|usb|bt> 强制连接方式（默认自动识别）
   --json              以 JSON 输出
   --timeout <时长>    单次查询超时（默认 1.5s）
 
@@ -120,22 +123,83 @@ func usage() {
 `)
 }
 
-func openDevice(path string) (*bs2pro.Device, error) {
+// valueFlags 是需要取值的选项。reorderArgs 靠它区分「选项的值」和位置参数。
+var valueFlags = map[string]bool{
+	"dev": true, "bus": true, "timeout": true,
+	"curve": true, "interval": true, "hysteresis": true,
+}
+
+// reorderArgs 把选项及其取值移到位置参数之前。
+//
+// Go 的 flag 包遇到第一个非选项参数就停止解析，于是
+// "bs2pro gear 3 --dev /dev/hidraw5" 里的 --dev 会被当成位置参数。
+// 这个函数让两种写法都能用。
+func reorderArgs(args []string) []string {
+	var flags, positional []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			positional = append(positional, arg)
+			continue
+		}
+		flags = append(flags, arg)
+		name := strings.TrimLeft(arg, "-")
+		if strings.ContainsRune(name, '=') {
+			continue
+		}
+		if valueFlags[name] && i+1 < len(args) {
+			i++
+			flags = append(flags, args[i])
+		}
+	}
+	return append(flags, positional...)
+}
+
+func openDevice(devPath, busFlag string) (*bs2pro.Device, error) {
+	path, bus := devPath, hid.BusUnknown
+
+	// 先解析 --bus，因为它也影响节点选择。
+	wantBus := hid.BusUnknown
+	switch strings.ToLower(busFlag) {
+	case "", "auto":
+	case "usb":
+		wantBus = hid.BusUSB
+	case "bt", "bluetooth", "ble":
+		wantBus = hid.BusBluetooth
+	default:
+		return nil, fmt.Errorf("未知的 --bus 值 %q（可用：auto / usb / bt）", busFlag)
+	}
+
 	if path == "" {
 		nodes, err := bs2pro.Find()
 		if err != nil {
 			return nil, err
 		}
-		if len(nodes) == 0 {
-			return nil, errors.New("没有找到飞智 BS2 Pro（VID:PID = 37d7:1002）\n" +
-				"请确认设备已通过 USB 连接，并已安装 udev 规则（见 README）")
+		var chosen *hid.Node
+		for i := range nodes {
+			if wantBus != hid.BusUnknown && nodes[i].Bus != wantBus {
+				continue
+			}
+			chosen = &nodes[i]
+			break
 		}
-		path = nodes[0]
+		if chosen == nil {
+			return nil, errors.New("没有找到飞智 BS2 Pro\n" +
+				"请确认设备已连接（USB 或蓝牙配对），并已安装 udev 规则（见 README）")
+		}
+		path, bus = chosen.Path, chosen.Bus
 		if len(nodes) > 1 {
-			fmt.Fprintf(os.Stderr, "发现多个节点 %v，使用 %s\n", nodes, path)
+			fmt.Fprintf(os.Stderr, "发现多个节点，使用 %s（%s）\n", path, bus)
 		}
+	} else {
+		bus = hid.DetectBus(path)
 	}
-	return bs2pro.Open(path)
+
+	if wantBus != hid.BusUnknown {
+		bus = wantBus
+	}
+
+	return bs2pro.Open(path, bus)
 }
 
 func cmdInfo(dev *bs2pro.Device, jsonOut bool) error {
@@ -326,7 +390,9 @@ func cmdAuto(args []string) error {
 
 	var open func() (*bs2pro.Device, error)
 	if *devPath != "" {
-		open = func() (*bs2pro.Device, error) { return bs2pro.Open(*devPath) }
+		open = func() (*bs2pro.Device, error) {
+			return bs2pro.Open(*devPath, hid.DetectBus(*devPath))
+		}
 	}
 	return daemon.New(cfg, logger, open, nil).Run(ctx)
 }
