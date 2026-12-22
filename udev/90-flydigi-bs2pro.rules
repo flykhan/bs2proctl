@@ -1,0 +1,14 @@
+# 飞智 BS2 Pro 笔记本压风散热器（USB HID）
+#
+# 安装到 /usr/lib/udev/rules.d/90-flydigi-bs2pro.rules 后执行：
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
+#
+# TAG+="uaccess" 会让 systemd-logind 给当前登录会话的用户授予 rw 权限，
+# 效果等同于 /dev/hidrawN 上的一条 ACL，不需要把用户加进 root 组。
+SUBSYSTEM!="hidraw", GOTO="flydigi_bs2pro_end"
+ATTRS{idVendor}!="37d7", GOTO="flydigi_bs2pro_end"
+ATTRS{idProduct}!="1002", GOTO="flydigi_bs2pro_end"
+
+TAG+="uaccess"
+
+LABEL="flydigi_bs2pro_end"

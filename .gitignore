@@ -1,0 +1,9 @@
+# 编译产物
+/bs2pro
+/dist/
+*.pkg.tar.zst
+*.rpm
+*.src.rpm
+
+# Go 构建缓存（打包时会被指到源码目录里）
+.gocache/
