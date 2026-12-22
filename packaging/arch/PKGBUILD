@@ -1,6 +1,6 @@
 # Maintainer: flykhan <liubo666666@outlook.com>
 pkgname=bs2proctl
-pkgver=0.3.1
+pkgver=0.4.0
 pkgrel=1
 pkgdesc="飞智 BS2 Pro 笔记本压风散热器的 Linux 控制工具"
 arch=('x86_64')
